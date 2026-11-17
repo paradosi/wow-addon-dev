@@ -7,5 +7,8 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=jim
+# uv lives in ~/.local/bin, which only login shells put on PATH; without
+# this the wrapper exits 127 "uv: not found" (first timer run, 2026-11-17).
+Environment=PATH=/home/jim/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/jim/bin/wowdev refresh
 Nice=10
