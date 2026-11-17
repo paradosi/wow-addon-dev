@@ -359,7 +359,11 @@ Classic-only) get attributed correctly.
 family bucket of `interface // 100` (or `// 10000` for 12.x) means 11508 and
 11509 both count as Classic Era. The TOC's files are compiled to bytecode, and
 every `GETGLOBAL` (plus one `GETTABLE` level for `C_X.F` and `Enum.X`) becomes a
-reference with a line number.
+reference with a line number. Lua written inline in the addon's XML (`<OnLoad>…`
+handler bodies and `<Script>` blocks without `file=`) is scanned the same way:
+each body is compiled as a function of that handler's arguments (`self, button`
+for `OnDragStart`, `self, event, ...` for `OnEvent`) and kept on its XML line, so
+findings read `FloLib.xml:48`.
 A function named by a string literal is a reference too, when it is the
 first argument of `hooksecurefunc("Name", …)` or Ace's `:Hook("Name", …)`, `:SecureHook("Name", …)` /
 `:RawHook("Name", …)`. Hooking a function the client no longer has errors at load,

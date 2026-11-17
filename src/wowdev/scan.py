@@ -5,7 +5,7 @@
 
 Reads the addon's TOCs to learn which clients it targets, follows each TOC
 (and the XML it includes) to the Lua files that client would load, compiles
-them with `luac5.1 -l`, and checks every global the bytecode reads against the
+them (and the inline handler Lua in that XML) with `luac5.1 -l`, and checks every global the bytecode reads against the
 index for each targeted flavor.
 
 Working from bytecode rather than regex means every global read is explicit
@@ -102,6 +102,7 @@ class TocInfo:
     interfaces: list[int]
     flavors: list[str]
     files: list[Path] = field(default_factory=list)
+    xml_files: list[Path] = field(default_factory=list)  # their inline scripts are scanned too
     saved_vars: set[str] = field(default_factory=set)
     xml_globals: set[str] = field(default_factory=set)
 
@@ -158,6 +159,7 @@ def read_toc(toc: Path, idx: Index) -> TocInfo:
         if p.suffix.lower() == ".lua":
             info.files.append(p)
         elif p.suffix.lower() == ".xml":
+            info.xml_files.append(p)
             text = p.read_text(encoding="utf-8", errors="replace")
             info.xml_globals |= {
                 n for n in re.findall(r'\bname="([A-Za-z_]\w*)"', text) if "$" not in n
@@ -454,6 +456,91 @@ def analyse(
     return refs, defines, keys
 
 
+# ------------------------------------------------------------------ XML scripts
+
+# Inline handler bodies (<OnLoad>...</OnLoad>) are Lua the client compiles as a
+# function of these arguments. FloLib.xml's OnDragStart called GetSpellInfo and
+# PickupSpell, both absent on Forever, and nothing scanned it (2026-11-17).
+_HANDLER_ARGS = {
+    "OnEvent": "self, event, ...",
+    "OnUpdate": "self, elapsed",
+    "OnClick": "self, button, down",
+    "PreClick": "self, button, down",
+    "PostClick": "self, button, down",
+    "OnDoubleClick": "self, button",
+    "OnMouseDown": "self, button",
+    "OnMouseUp": "self, button, upInside",
+    "OnDragStart": "self, button",
+    "OnEnter": "self, motion",
+    "OnLeave": "self, motion",
+    "OnMouseWheel": "self, delta",
+    "OnKeyDown": "self, key",
+    "OnKeyUp": "self, key",
+    "OnChar": "self, text",
+    "OnTextChanged": "self, userInput",
+    "OnValueChanged": "self, value, userInput",
+    "OnSizeChanged": "self, width, height",
+    "OnAttributeChanged": "self, name, value",
+    "OnHyperlinkClick": "self, link, text, button",
+    "OnHyperlinkEnter": "self, link, text",
+    "OnHyperlinkLeave": "self, link, text",
+    "OnTooltipSetItem": "self, ...",
+    "OnCooldownDone": "self",
+}
+_XML_HANDLER = re.compile(r"<((?:On|Pre|Post)[A-Z]\w*)(\s[^>]*)?(?<!/)>(.*?)</\1\s*>", re.S)
+_XML_SCRIPT = re.compile(r"<Script(?![^>]*\bfile=)(\s[^>]*)?(?<!/)>(.*?)</Script\s*>", re.S | re.I)
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_XML_ENTITIES = {"&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'"}
+
+
+def xml_lua(text: str) -> str:
+    """The inline Lua of an XML file as one chunk, each body on its own XML line
+    so references report the XML line number. Empty when there is none."""
+    # blank comments out, keeping their newlines so line numbers stay true
+    text = _XML_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    pieces: list[tuple[int, str, str]] = []  # (offset, args, body)
+    for m in _XML_HANDLER.finditer(text):
+        args = _HANDLER_ARGS.get(m.group(1), "self, ...")
+        pieces.append((m.start(3), args, m.group(3)))
+    for m in _XML_SCRIPT.finditer(text):
+        pieces.append((m.start(2), "", m.group(2)))
+    out: list[str] = []
+    line = 1
+    for off, args, body in sorted(pieces):
+        start = text.count("\n", 0, off) + 1
+        if start < line:  # nested in an earlier piece; cannot happen in valid XML
+            continue
+        body = body.replace("<![CDATA[", "").replace("]]>", "")
+        body = re.sub(r"&(lt|gt|amp|quot|apos);", lambda e: _XML_ENTITIES[e.group(0)], body)
+        out.append("\n" * (start - line))
+        head = f"do local function _({args}) " if args else "do "
+        tail = " end end " if args else " end "
+        out.append(head + body + tail)
+        line = start + body.count("\n")
+    return "".join(out)
+
+
+def analyse_xml(
+    path: Path, rel: str, namespaces: set[str], api: set[str] | None = None
+) -> tuple[list[Ref], set[str], set[str]]:
+    lua = xml_lua(path.read_text(encoding="utf-8-sig", errors="replace"))
+    if not lua.strip():
+        return [], set(), set()
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False, encoding="utf-8") as t:
+        t.write(lua)
+    tmp = Path(t.name)
+    try:
+        refs, defines, keys = analyse(tmp, rel, namespaces, api)
+    except SyntaxError as e:
+        raise SyntaxError(str(e).replace(str(tmp), rel)) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+    # the handler's own name is a local, not a global read
+    return [r for r in refs if r.name != "_"], defines - {"_"}, keys
+
+
 # ------------------------------------------------------------------ report
 
 
@@ -488,11 +575,12 @@ def scan(addon_dir: Path, flavors: list[str] | None = None, include_libs: bool =
                 ],
             }
         )
-        for p in toc.files:
+        for p in toc.files + toc.xml_files:
             if p not in cache:
                 rel = str(p.relative_to(addon_dir))
+                fn = analyse_xml if p.suffix.lower() == ".xml" else analyse
                 try:
-                    cache[p] = analyse(p, rel, namespaces, api)
+                    cache[p] = fn(p, rel, namespaces, api)
                 except SyntaxError as e:
                     report["parse_errors"].append(f"{rel}: {e}")
                     cache[p] = ([], set(), set())
@@ -500,7 +588,7 @@ def scan(addon_dir: Path, flavors: list[str] | None = None, include_libs: bool =
     for toc in tocs:
         defined = set(_ALWAYS) | toc.saved_vars | toc.xml_globals
         keys: set[str] = set()
-        for p in toc.files:
+        for p in toc.files + toc.xml_files:
             defined |= cache[p][1]
             keys |= cache[p][2]
         for flavor in toc.flavors:
@@ -538,7 +626,7 @@ def scan(addon_dir: Path, flavors: list[str] | None = None, include_libs: bool =
             )
             seen: set[tuple] = set()
             restricted = idx.restricted(flavor)
-            for p in toc.files:
+            for p in toc.files + toc.xml_files:
                 rel = str(p.relative_to(addon_dir))
                 if _LIB_DIR.search(rel) and not include_libs:
                     continue

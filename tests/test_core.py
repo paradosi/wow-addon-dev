@@ -500,3 +500,38 @@ def test_namespace_field_shims_are_definitions():
     assert name("\tself.foo = bar") is None
     assert name("\tlocal x = Y") is None
     assert name("\tFoo.bar = 1 + 2") is None
+
+
+def test_inline_xml_scripts_are_scanned(tmp_path: Path):
+    """FloLib.xml's OnDragStart called GetSpellInfo/PickupSpell on Forever,
+    where both are gone, and only Lua files were scanned (2026-11-17)."""
+    from wowdev.scan import scan, xml_lua
+
+    a = tmp_path / "Xml"
+    a.mkdir()
+    (a / "Xml.toc").write_text("## Interface: 16001\nXml.xml\n")
+    (a / "Xml.xml").write_text(
+        "<Ui>\n"
+        "  <!-- <OnLoad>GetSpellInfo(1)</OnLoad> -->\n"
+        '  <Button name="XmlButton">\n'
+        "    <Scripts>\n"
+        "      <OnDragStart>\n"
+        "        if button == &quot;LeftButton&quot; and 1 &lt; 2 then\n"
+        "          PickupSpell(GetSpellInfo(1))\n"
+        "        end\n"
+        "      </OnDragStart>\n"
+        "      <OnEvent>XmlButton:SetText(event, ...)</OnEvent>\n"
+        '      <OnClick function="Xml_OnClick"/>\n'
+        "    </Scripts>\n"
+        "  </Button>\n"
+        "  <Script>XML_GLOBAL = C_Spell.PickupSpell</Script>\n"
+        "</Ui>\n"
+    )
+    lua = xml_lua((a / "Xml.xml").read_text())
+    assert lua.count("\n") == 13  # bodies stay on their XML lines
+    fr = scan(a)["flavors"]["forever"]
+    assert {(m["name"], m["at"]) for m in fr["missing"]} == {
+        ("PickupSpell", "Xml.xml:7"),
+        ("GetSpellInfo", "Xml.xml:7"),
+    }
+    assert not fr["unknown"]  # handler args (button, event) are locals, not globals
