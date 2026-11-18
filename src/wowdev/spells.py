@@ -27,7 +27,11 @@ from pathlib import Path
 from .config import UPSTREAM_DIR, Flavor
 
 WAGO = "https://wago.tools"
-TABLES = ("SpellName", "Spell", "SpellMisc", "SpellDuration")
+# GlobalColor is not a spell table, but it rides along: it is the same per-build
+# DB2 export, and it names every colour global (NORMAL_FONT_COLOR, ...) that
+# Blizzard_SharedXMLBase/Color.lua creates at load from C_UIColor.GetColors(),
+# which no Lua source defines and no client dump lists (see colors()).
+TABLES = ("SpellName", "Spell", "SpellMisc", "SpellDuration", "GlobalColor")
 _UA = {"User-Agent": "wowdev (wow-addon-dev; weekly index refresh)"}
 csv.field_size_limit(1 << 24)
 
@@ -59,10 +63,11 @@ def fetch(f: Flavor, version: str, build: str, builds: dict | None = None) -> Pa
         return None
     use = want if want in have else have[0]
     d = spell_dir(f) / use
-    if all((d / f"{t}.csv").exists() for t in TABLES):
+    missing = [t for t in TABLES if not (d / f"{t}.csv").exists()]
+    if not missing:
         return d
     d.mkdir(parents=True, exist_ok=True)
-    for t in TABLES:
+    for t in missing:  # only what is missing: a table added to TABLES fetches alone
         data = _get(f"{WAGO}/db2/{t}/csv?build={use}")
         if not data.startswith(b"ID") and b"," not in data[:200]:
             raise RuntimeError(f"wago.tools returned no CSV for {t} {use}")
@@ -82,6 +87,22 @@ def fetch(f: Flavor, version: str, build: str, builds: dict | None = None) -> Pa
 def _rows(path: Path) -> list[dict]:
     with path.open(encoding="utf-8-sig", newline="") as fh:
         return list(csv.DictReader(fh))
+
+
+def colors(f: Flavor) -> list[str]:
+    """LuaConstantName of every GlobalColor row for this client's build. Color.lua
+    turns each into two globals, NAME (a ColorMixin) and NAME_CODE (|cff markup)."""
+    root = spell_dir(f)
+    dirs = sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []
+    if not dirs or not (dirs[-1] / "GlobalColor.csv").exists():
+        return []
+    return sorted(
+        {
+            r["LuaConstantName"]
+            for r in _rows(dirs[-1] / "GlobalColor.csv")
+            if r.get("LuaConstantName")
+        }
+    )
 
 
 def collect(f: Flavor) -> tuple[str | None, list[tuple]]:

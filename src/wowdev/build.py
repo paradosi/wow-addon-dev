@@ -344,6 +344,26 @@ def collect_flavor(f: Flavor) -> dict:
     for name, v in (_res(f, "Templates").get("Templates") or {}).items():
         put("template", name, "FrameXML", {"type": v.get("type") if isinstance(v, dict) else None})
 
+    # Colour globals (NORMAL_FONT_COLOR, HIGHLIGHT_FONT_COLOR_CODE, ...) are made at
+    # load by Blizzard_SharedXMLBase/Color.lua from the GlobalColor DB2, in every
+    # client, so neither the Lua source nor the client dump names them; before
+    # this they read as absent everywhere
+    from . import spells
+
+    for name in spells.colors(f):
+        put(
+            "framexml",
+            name,
+            "GlobalColor",
+            {"source": "Blizzard_SharedXMLBase/Color.lua (GlobalColor DB2)"},
+        )
+        put(
+            "framexml",
+            f"{name}_CODE",
+            "GlobalColor",
+            {"source": "Blizzard_SharedXMLBase/Color.lua (GlobalColor DB2)"},
+        )
+
     # Retail builds most GameTooltip:Set* methods in Lua (TooltipDataHandler's
     # accessor table and AddTooltipDataAccessor calls), so the client's widget
     # dump does not list them; without this, tooltip:SetBagItem() read as absent

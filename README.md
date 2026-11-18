@@ -309,7 +309,7 @@ src/wowdev/
   package.py   BigWigsMods/packager dry run + zip inspection
   check.py     the gate: syntax, luacheck, toc, api (+ types, package)
   unused.py    advisory dead-weight / duplication report (not part of the gate)
-  spells.py    wago.tools DB2 exports (SpellName, Spell, SpellMisc, SpellDuration) per build
+  spells.py    wago.tools DB2 exports (SpellName, Spell, SpellMisc, SpellDuration, GlobalColor) per build
   game.py      live loop over ssh + PowerShell: deploy / restore / BugGrabber errors
   server.py    MCP server (mcp 2.x MCPServer), 18 read-only tools
   cli.py       `wowdev` subcommands; `setup` installs pinned tools
@@ -331,7 +331,7 @@ LICENSE          MIT
 | [Ketho/BlizzardInterfaceResources](https://github.com/Ketho/BlizzardInterfaceResources) | dumps from the running client: every global function, event, enum value, widget method, CVar, frame, template, GlobalString |
 | [NumyAddon/FramexmlAnnotations](https://github.com/NumyAddon/FramexmlAnnotations) | LuaLS annotations of FrameXML (types pass) |
 | [Ketho/vscode-wow-api](https://github.com/Ketho/vscode-wow-api) | wiki-derived signatures and doc links (single branch, retail-oriented) |
-| [wago.tools](https://wago.tools) | CSV exports of each build's DB2 tables; four spell tables per client (`spells.py`) |
+| [wago.tools](https://wago.tools) | CSV exports of each build's DB2 tables; four spell tables per client, plus `GlobalColor`, which names the colour globals (`NORMAL_FONT_COLOR`, `…_CODE`) that `Color.lua` creates at load and no source or dump lists (`spells.py`) |
 
 Spell tables are fetched for the exact `version.build` the UI source describes, or
 the newest build wago.tools has for that product if the exact one is not up yet.

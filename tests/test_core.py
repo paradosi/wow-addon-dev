@@ -117,6 +117,9 @@ def test_index_known_facts():
     assert idx.status("GetTalentInfo", "classic_era") == "deprecated_shim"
     # LoD Blizzard_CombatLogBase is a dependency of always-loaded Blizzard_DeprecatedCombatLog
     assert idx.status("COMBATLOG_FILTER_MINE", "classic_anniversary") == "blizzard_ui"
+    # colour globals come from the GlobalColor DB2 at load, per client
+    assert idx.status("HIGHLIGHT_FONT_COLOR", "classic_era") == "blizzard_ui"
+    assert idx.status("NORMAL_FONT_COLOR_CODE", "forever") == "blizzard_ui"
 
 
 def test_toc_placeholders_expand_per_client():
@@ -321,6 +324,20 @@ def test_spells_collect_joins_tables(tmp_path: Path, monkeypatch):
         'Lasts $d, "hot"',
     )
     assert by_id[13165][2:6] == ("Aspect of the Hawk", None, -1, -1)
+
+
+def test_global_colors_from_db2(tmp_path: Path, monkeypatch):
+    from wowdev import spells
+    from wowdev.config import FLAVORS
+
+    d = tmp_path / "spells-forever" / "1.60.1.1"
+    d.mkdir(parents=True)
+    (d / "GlobalColor.csv").write_text(
+        "ID,LuaConstantName,Color\n3,HIGHLIGHT_FONT_COLOR,-1\n1,NORMAL_FONT_COLOR,-11776\n4,,0\n"
+    )
+    monkeypatch.setattr(spells, "UPSTREAM_DIR", tmp_path)
+    assert spells.colors(FLAVORS["forever"]) == ["HIGHLIGHT_FONT_COLOR", "NORMAL_FONT_COLOR"]
+    assert spells.colors(FLAVORS["live"]) == []  # nothing fetched: no colours, no error
 
 
 @needs_index
